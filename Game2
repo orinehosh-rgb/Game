@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>משחק מעקב — שחקן</title>
+  <style>
+    body { font-family: system-ui, Arial, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 18px; }
+    .box { max-width: 760px; margin: 0 auto; background: #1e293b; border-radius: 16px; padding: 20px; }
+    h1, h2 { margin-top: 0; }
+    label { display: block; margin-top: 12px; font-weight: 600; }
+    input, textarea, button { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 10px 12px; border-radius: 10px; border: 1px solid #334155; font-size: 1rem; }
+    input, textarea { background: #0f172a; color: #f8fafc; }
+    .task { display: flex; align-items: center; gap: 10px; background: #0f172a; border: 1px solid #334155; border-radius: 10px; padding: 12px; margin-top: 10px; cursor: pointer; }
+    .task input[type="checkbox"] { width: 22px; height: 22px; margin: 0; }
+    .mood-box { background: #0f172a; border: 1px solid #334155; border-radius: 12px; padding: 14px; margin-top: 14px; }
+    
+    .mood-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .mood-badge { background: #38bdf8; color: #082f49; font-weight: 800; padding: 6px 12px; border-radius: 999px; }
+    input[type="range"] { padding: 0; accent-color: #38bdf8; }
+    .chat-box { background: #0f172a; border: 1px solid #334155; border-radius: 12px; padding: 14px; margin-top: 14px; }
+    .messages { max-height: 290px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-bottom: 6px; }
+    .msg { padding: 10px 12px; border-radius: 12px; max-width: 85%; line-height: 1.45; white-space: pre-wrap; }
+    .msg.bot { background: #1e293b; border: 1px solid #475569; align-self: flex-start; }
+    .msg.user { background: #0284c7; color: #fff; align-self: flex-end; }
+    .chat-row { display: flex; gap: 8px; margin-top: 10px; }
+    .chat-row input { margin-top: 0; flex: 1; }
+    .chat-row button { width: auto; margin-top: 0; padding: 10px 16px; background: #a78bfa; color: #1e1b4b; font-weight: 700; border: none; cursor: pointer; }
+    button.primary { background: #22c55e; color: #052e16; font-weight: 800; border: none; cursor: pointer; margin-top: 14px; }
+    .muted { color: #94a3b8; font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h1 id="title">משחק מעקב</h1>
+    <p class="muted" id="progressText">הושלמו: 0/0</p>
+
+    <label for="playerName">שם השחקן</label>
+    <input id="playerName" placeholder="הכנס שם..." />
+
+    <div id="tasksContainer"></div>
+
+    <div class="mood-box">
+      <div class="mood-top">
+        <strong>כמה היום היה לך טוב? (1–10)</strong>
+        <span class="mood-badge" id="moodBadge">5 / 10</span>
+      </div>
+      <input id="moodRange" type="range" min="1" max="10" value="5" />
+      <div class="muted" id="moodHint">יום באמצע — יש גם טוב וגם פחות טוב.</div>
+      <label for="dayNote">מה עשה את היום כזה? (דברים טובים / דברים רעים)</label>
+      <textarea id="dayNote" rows="2" placeholder="למשל: קרו לי כמה דברים מעצבנים היום, אבל גם הצלחתי במשהו..."></textarea>
+    </div>
+
+    <div class="chat-box">
+      <h2>צ'אט מלווה עם רגש</h2>
+      <div class="muted">אפשר לדבר כאן חופשי — הוא מקשיב, מבין את הדירוג שלך ומתאים את התגובה.</div>
+      <div class="messages" id="messages"></div>
+      <div class="chat-row">
+        <input id="chatInput" placeholder="כתוב מה עובר עליך..." />
+        <button onclick="sendChat()">שלח</button>
+      </div>
+    </div>
+
+    <button class="primary" onclick="generateCode()">שלח / צור קוד התקדמות (כולל דירוג וצ'אט)</button>
+    <textarea id="codeOut" readonly placeholder="כאן יופיע הקוד להעתקה ושליחה למנהל..."></textarea>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const title = params.get('title') || 'משחק מעקב';
+    let tasks = ['תחנה 1: למצוא רמז', 'תחנה 2: לצלם סימן', 'תחנה 3: להגיע לנקודת הסיום'];
+
+    try {
+      if (params.get('tasks')) {
+        const parsed = JSON.parse(decodeURIComponent(params.get('tasks')));
+        if (Array.isArray(parsed) && parsed.length) tasks = parsed;
+      }
+    } catch (_) {}
+
+    const STORAGE_KEY = 'tracker_user_v2_' + btoa(unescape(encodeURIComponent(title))).slice(0, 16);
+    const state = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null') || {
+      name: '',
+      checked: [],
+      mood: 5,
+      note: '',
+      chat: []
+    };
+
+    document.getElementById('title').textContent = title;
+    const nameInput = document.getElementById('playerName');
+    const moodRange = document.getElementById('moodRange');
+    const dayNote = document.getElementById('dayNote');
+    const chatInput = document.getElementById('chatInput');
+
+    nameInput.value = state.name || '';
+    moodRange.value = state.mood || 5;
+    dayNote.value = state.note || '';
+
+    nameInput.addEventListener('input', () => { state.name = nameInput.value; save(); });
+    dayNote.addEventListener('input', () => { state.note = dayNote.value; save(); });
+    moodRange.addEventListener('input', () => {
+      state.mood = Number(moodRange.value);
+      save();
+      updateMoodUI();
+    });
+
+    const container = document.getElementById('tasksContainer');
+    tasks.forEach((task, idx) => {
+      const row = document.createElement('label');
+      row.className = 'task';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = state.checked.includes(idx);
+      cb.addEventListener('change', () => {
+        if (cb.checked) {
+          if (!state.checked.includes(idx)) state.checked.push(idx);
+        } else {
+          state.checked = state.checked.filter(i => i !== idx);
+        }
+        save();
+        updateProgress();
+      });
+      const span = document.createElement('span');
+      span.textContent = task;
+      row.append(cb, span);
+      container.appendChild(row);
+    });
+
+    function save() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    }
+
+    function updateProgress() {
+      document.getElementById('progressText').textContent = `הושלמו: ${state.checked.length}/${tasks.length}`;
+    }
+
+    function updateMoodUI() {
+      const m = Number(state.mood || 5);
+      document.getElementById('moodBadge').textContent = `${m} / 10`;
+      const hint = document.getElementById('moodHint');
+      if (m <= 3) hint.textContent = 'יום כבד או עם הרבה דברים רעים — אני כאן איתך.';
+      else if (m <= 6) hint.textContent = 'יום מעורב — חלק עבד וחלק פחות.';
+      else if (m <= 8) hint.textContent = 'יום טוב! יש על מה לשמוח.';
+      else hint.textContent = 'יום מעולה! איזה כיף לשמוע.';
+    }
+
+    function generateEmotionalReply(text, mood) {
+      const t = text.toLowerCase();
+      if (/עצוב|לבד|בכיתי|כואב|נמאס|ייאוש|רע לי/.test(t)) {
+        return `אני שומע כמה זה כבד לך עכשיו (${mood}/10). לא חייבים להחזיק הכל לבד — מה הדבר הכי קטן שיקל עליך בדקות הקרובות?`;
+      }
+      if (/כועס|עצבן|מעצבן|ריב|צדק|התעצבנתי/.test(t)) {
+        return `לגמרי מובן שהתעצבנת. כשיש רצף של דברים רעים זה שוחק. בא לך לפרוק מה קרה שם בדיוק?`;
+      }
+      if (/לחוץ|חרדה|פחד|מבחן|עומס|מותש|עייף/.test(t)) {
+        return `נשמע שהמערכת שלך בעומס. בוא ננשום רגע — מה המשימה היחידה שאפשר לדחות או להוריד היום?`;
+      }
+      if (/שמח|כיף|טוב|הצלחתי|מעולה|תודה|אדיר/.test(t)) {
+        return `איזה יופי לשמוע את זה! מגיע לך ליהנות מהרגע הזה. מה הכי עשה לך את זה היום?`;
+      }
+      if (mood <= 3) {
+        return `אני מבין שהיום מרגיש נמוך (${mood}/10). גם אם לא הספקת הכל, אני מקשיב — מה הכי הפריע לך?`;
+      }
+      if (mood >= 8) {
+        return `מרגישים את האנרגיה הטובה שלך (${mood}/10). רוצה לשתף מה הלך הכי חלק?`;
+      }
+      return `תודה ששיתפת. אני רואה שהיום שלך ב־${mood}/10 — איך היית רוצה להמשיך מכאן?`;
+    }
+
+    function sendChat() {
+      const text = chatInput.value.trim();
+      if (!text) return;
+      const mood = Number(state.mood || 5);
+      const reply = generateEmotionalReply(text, mood);
+      state.chat.push({ from: 'user', text, mood, time: new Date().toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' }) });
+      state.chat.push({ from: 'bot', text: reply, mood, time: new Date().toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' }) });
+      chatInput.value = '';
+      save();
+      renderChat();
+    }
+
+    function renderChat() {
+      const el = document.getElementById('messages');
+      if (!state.chat.length) {
+        state.chat.push({
+          from: 'bot',
+          text: 'היי, אני כאן. תדרג את היום מ־1 עד 10 ותכתוב לי מה עובר עליך.',
+          mood: Number(state.mood || 5),
+          time: new Date().toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })
+        });
+        save();
+      }
+      el.innerHTML = state.chat.map(m => `
+        <div class="msg ${m.from === 'user' ? 'user' : 'bot'}">${escapeHtml(m.text)}</div>
+      `).join('');
+      el.scrollTop = el.scrollHeight;
+    }
+
+    function generateCode() {
+      const payload = {
+        name: nameInput.value.trim() || 'שחקן',
+        mood: Number(state.mood || 5),
+        note: dayNote.value.trim(),
+        done: state.checked.map(i => tasks[i]).filter(Boolean),
+        total: tasks.length,
+        chatCount: state.chat.filter(m => m.from === 'user').length,
+        lastUserMsg: [...state.chat].reverse().find(m => m.from === 'user')?.text || ''
+      };
+      const code = btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
+      const out = document.getElementById('codeOut');
+      out.value = code;
+      out.select();
+      navigator.clipboard?.writeText(code);
+      alert('הקוד (כולל דירוג 1–10 וצ\'אט) נוצר והועתק!');
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    }
+
+    chatInput.addEventListener('keydown', e => { if (e.key === 'Enter') sendChat(); });
+    updateProgress();
+    updateMoodUI();
+    renderChat();
+  </script>
+</body>
+</html>
