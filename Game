@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ניהול משחק מעקב — Admin</title>
+  <style>
+    body { font-family: system-ui, Arial, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 20px; }
+    .box { max-width: 860px; margin: 0 auto; background: #1e293b; border-radius: 16px; padding: 22px; }
+    h1, h2 { margin-top: 0; }
+    label { display: block; margin-top: 12px; font-weight: 600; }
+    input, textarea, button, select { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 10px 12px; border-radius: 10px; border: 1px solid #334155; font-size: 1rem; }
+    input, textarea, select { background: #0f172a; color: #f8fafc; }
+    textarea { min-height: 110px; }
+    button { background: #22c55e; color: #052e16; font-weight: 700; border: none; cursor: pointer; margin-top: 12px; }
+    button.secondary { background: #38bdf8; color: #082f49; }
+    button.warn { background: #f59e0b; color: #271300; }
+    button.danger { background: #ef4444; color: #fff; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-top: 14px; }
+    .stat { background: #0f172a; border: 1px solid #334155; border-radius: 12px; padding: 12px; }
+    .stat strong { display: block; font-size: 1.35rem; margin-top: 4px; color: #7dd3fc; }
+    .toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 14px; }
+    .toolbar > * { flex: 1 1 180px; margin-top: 0; }
+    .card { background: #0f172a; border: 1px solid #334155; border-radius: 12px; padding: 14px; margin-top: 12px; }
+    .card.alert { border-color: #f59e0b; }
+    .badge { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 0.85rem; font-weight: 700; background: #334155; color: #f8fafc; }
+    .badge.low { background: #7f1d1d; color: #fecaca; }
+    .badge.mid { background: #78350f; color: #fde68a; }
+    .badge.high { background: #14532d; color: #bbf7d0; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+    .actions button { width: auto; margin-top: 0; padding: 8px 12px; font-size: 0.9rem; }
+    .muted { color: #94a3b8; font-size: 0.9rem; }
+    hr { border: none; border-top: 1px solid #334155; margin: 24px 0; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h1>לוח מנהל מלא — משחק מעקב</h1>
+    <p class="muted">הגדר משימות, צור קישור לשחקנים, עקוב אחרי דירוג היום (1–10) והצ'אט, וייצא דוח.</p>
+
+    <label for="gameTitle">שם המשחק</label>
+    <input id="gameTitle" value="משחק מעקב" />
+
+    <label for="tasksText">משימות / תחנות (שורה לכל משימה)</label>
+    <textarea id="tasksText">תחנה 1: למצוא רמז
+תחנה 2: לצלם סימן
+תחנה 3: להגיע לנקודת הסיום</textarea>
+
+    <button onclick="saveConfig()">שמור הגדרות וצור קישור לשחקנים</button>
+
+    <div class="card" id="shareBox" style="display:none;">
+      <strong>קישור לשחקנים (user.html):</strong>
+      <div id="userLink" style="margin-top:6px; word-break:break-all;"></div>
+      <div class="actions">
+        <button class="secondary" onclick="copyUserLink()">העתק קישור לשחקנים</button>
+      </div>
+    </div>
+
+    <hr />
+
+    <h2>פענוח קוד התקדמות של שחקן</h2>
+    <label for="playerCodeInput">הדבק כאן קוד שקיבלת משחקן</label>
+    <textarea id="playerCodeInput" placeholder="הדבק קוד שחקן..."></textarea>
+    <div class="actions">
+      <button class="secondary" onclick="parsePlayerCode()">פענח ושמור שחקן</button>
+      <button class="warn" onclick="copyReport()">העתק דוח מלא</button>
+      <button class="danger" onclick="clearPlayers()">מחק את כל השחקנים</button>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><span class="muted">מספר שחקנים</span><strong id="statCount">0</strong></div>
+      <div class="stat"><span class="muted">ממוצע דירוג יום</span><strong id="statAvg">-</strong></div>
+      <div class="stat"><span class="muted">מצב רוח נמוך (1–4)</span><strong id="statLow">0</strong></div>
+      <div class="stat"><span class="muted">סה"כ הודעות צ'אט</span><strong id="statChats">0</strong></div>
+    </div>
+
+    <div class="toolbar">
+      <select id="filterSelect" onchange="renderAll()">
+        <option value="all">הצג הכל</option>
+        <option value="low">מצב רוח נמוך (1–4)</option>
+        <option value="mid">בינוני (5–7)</option>
+        <option value="high">טוב מאוד (8–10)</option>
+      </select>
+      <input id="searchInput" placeholder="חפש לפי שם שחקן או הערה..." oninput="renderAll()" />
+    </div>
+
+    <div id="playersList"></div>
+  </div>
+
+  <script>
+    const STORAGE_KEY = 'tracker_admin_v2';
+
+    function loadState() {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+      if (saved.title) document.getElementById('gameTitle').value = saved.title;
+      if (saved.tasks) document.getElementById('tasksText').value = saved.tasks.join('\n');
+      if (saved.title || saved.tasks) renderShareLink();
+      renderAll();
+    }
+
+    function getState() {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+      saved.players = saved.players || [];
+      return saved;
+    }
+
+    function setState(saved) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
+    }
+
+    function getTasks() {
+      return document.getElementById('tasksText').value
+        .split('\n')
+        .map(s => s.trim())
+        .filter(Boolean);
+    }
+
+    function saveConfig() {
+      const saved = getState();
+      saved.title = document.getElementById('gameTitle').value.trim() || 'משחק מעקב';
+      saved.tasks = getTasks();
+      setState(saved);
+      renderShareLink();
+      alert('ההגדרות נשמרו!');
+    }
+
+    function buildUserUrl() {
+      const title = encodeURIComponent(document.getElementById('gameTitle').value.trim() || 'משחק מעקב');
+      const tasks = encodeURIComponent(JSON.stringify(getTasks()));
+      const base = window.location.href.replace(/admin\.html.*$/i, '');
+      return `${base}user.html?title=${title}&tasks=${tasks}`;
+    }
+
+    function renderShareLink() {
+      const url = buildUserUrl();
+      document.getElementById('shareBox').style.display = 'block';
+      document.getElementById('userLink').innerHTML = `<a href="${url}" target="_blank" style="color:#7dd3fc;">${url}</a>`;
+    }
+
+    function copyUserLink() {
+      const url = buildUserUrl();
+      navigator.clipboard?.writeText(url);
+      alert('הקישור הועתק!');
+    }
+
+    function parsePlayerCode() {
+      const raw = document.getElementById('playerCodeInput').value.trim();
+      if (!raw) return;
+      try {
+        const json = decodeURIComponent(escape(atob(raw)));
+        const data = JSON.parse(json);
+        const saved = getState();
+        saved.players.unshift({
+          id: Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+          ...data,
+          mood: Number(data.mood ?? 5),
+          time: new Date().toLocaleTimeString('he-IL')
+        });
+        setState(saved);
+        document.getElementById('playerCodeInput').value = '';
+        renderAll();
+      } catch (e) {
+        alert('הקוד לא תקין — ודא שהעתקת את כל המחרוזת מהשחקן.');
+      }
+    }
+
+    function deletePlayer(id) {
+      const saved = getState();
+      saved.players = saved.players.filter(p => p.id !== id);
+      setState(saved);
+      renderAll();
+    }
+
+    function clearPlayers() {
+      if (!confirm('למחוק את כל השחקנים מהרשימה?')) return;
+      const saved = getState();
+      saved.players = [];
+      setState(saved);
+      renderAll();
+    }
+
+    function moodBadge(mood) {
+      const m = Number(mood ?? 5);
+      if (m <= 4) return `<span class="badge low">נמוך: ${m}/10</span>`;
+      if (m <= 7) return `<span class="badge mid">בינוני: ${m}/10</span>`;
+      return `<span class="badge high">גבוה: ${m}/10</span>`;
+    }
+
+    function getFilteredPlayers(players) {
+      const filter = document.getElementById('filterSelect').value;
+      const q = document.getElementById('searchInput').value.trim().toLowerCase();
+      return players.filter(p => {
+        const m = Number(p.mood ?? 5);
+        if (filter === 'low' && m > 4) return false;
+        if (filter === 'mid' && (m < 5 || m > 7)) return false;
+        if (filter === 'high' && m < 8) return false;
+        if (q) {
+          const hay = `${p.name || ''} ${p.note || ''} ${p.lastUserMsg || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    }
+
+    function renderStats(players) {
+      document.getElementById('statCount').textContent = String(players.length);
+      if (!players.length) {
+        document.getElementById('statAvg').textContent = '-';
+        document.getElementById('statLow').textContent = '0';
+        document.getElementById('statChats').textContent = '0';
+        return;
+      }
+      const moods = players.map(p => Number(p.mood ?? 5));
+      const avg = (moods.reduce((a, b) => a + b, 0) / moods.length).toFixed(1);
+      const lowCount = moods.filter(m => m <= 4).length;
+      const totalChats = players.reduce((sum, p) => sum + Number(p.chatCount || 0), 0);
+      document.getElementById('statAvg').textContent = `${avg}/10`;
+      document.getElementById('statLow').textContent = String(lowCount);
+      document.getElementById('statChats').textContent = String(totalChats);
+    }
+
+    function copyReport() {
+      const players = getState().players;
+      if (!players.length) {
+        alert('אין נתונים לדוח.');
+        return;
+      }
+      const lines = players.map((p, i) =>
+        `${i + 1}. ${p.name || 'שחקן'} | דירוג: ${p.mood ?? '?'}/10 | משימות: ${(p.done || []).length}/${p.total || 0} | צ'אט: ${p.chatCount || 0}${p.note ? ' | הערה: ' + p.note : ''}`
+      );
+      navigator.clipboard?.writeText(lines.join('\n'));
+      alert('הדוח המלא הועתק!');
+    }
+
+    function renderAll() {
+      const players = getState().players;
+      renderStats(players);
+      const filtered = getFilteredPlayers(players);
+      const el = document.getElementById('playersList');
+      if (!filtered.length) {
+        el.innerHTML = '<p class="muted">אין שחקנים להצגה לפי הסינון הנוכחי.</p>';
+        return;
+      }
+      el.innerHTML = filtered.map(p => {
+        const isLow = Number(p.mood ?? 5) <= 4;
+        return `
+          <div class="card ${isLow ? 'alert' : ''}">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+              <div><strong>${escapeHtml(p.name || 'שחקן')}</strong> <span class="muted">(${p.time || ''})</span></div>
+              ${moodBadge(p.mood)}
+            </div>
+            <div style="margin-top:6px;">הושלמו: ${(p.done || []).length} מתוך ${(p.total || 0)} | הודעות בצ'אט: ${p.chatCount || 0}</div>
+            ${(p.done || []).length ? `<div class="muted">משימות: ${(p.done || []).map(escapeHtml).join(', ')}</div>` : ''}
+            ${p.note ? `<div class="muted">הערה על היום: ${escapeHtml(p.note)}</div>` : ''}
+            ${p.lastUserMsg ? `<div class="muted">הודעה אחרונה בצ'אט: "${escapeHtml(p.lastUserMsg)}"</div>` : ''}
+            <div class="actions">
+              <button class="danger" onclick="deletePlayer('${p.id}')">מחק שחקן</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    }
+
+    loadState();
+  </script>
+</body>
+</html>
